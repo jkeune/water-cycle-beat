@@ -5,6 +5,7 @@
 # dependencies = [
 #     "cdsapi>=0.7.7,<0.8",
 #     "dask>=2026.11.0,<2027",
+#     "imageio-ffmpeg>=0.6,<1",
 #     "matplotlib>=3.10,<4",
 #     "netCDF4>=1.7.5,<2",
 #     "numpy>=2.5.5,<3",
@@ -40,6 +41,7 @@ DATASET_MONTHLY = "reanalysis-era5-land-monthly-means"
 VARIABLE = "total_evaporation"
 DATA_PATH = Path("/scratch/nejk/water-cycle-beat")
 HOURS = [f"{hour:02d}:00" for hour in range(24)]
+ANIMATION_FPS = 30
 
 
 @dataclass(frozen=True, order=True)
@@ -106,7 +108,8 @@ def build_parser() -> argparse.ArgumentParser:
             "  pixi run --script water_cycle_beat.py -- monthly "
             "--start 1980-01 --end 2025-12\n"
             "  pixi run --script water_cycle_beat.py -- monthly postprocess\n"
-            "  pixi run --script water_cycle_beat.py -- monthly plot\n\n"
+            "  pixi run --script water_cycle_beat.py -- monthly plot\n"
+            "  pixi run --script water_cycle_beat.py -- monthly animate\n\n"
             "Daily mode downloads hourly data temporarily and sums the 24 hourly\n"
             "accumulations ending at 01:00 through 00:00 of the following day."
         ),
@@ -116,7 +119,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "stage",
         nargs="?",
-        choices=("download", "postprocess", "plot"),
+        choices=("download", "postprocess", "plot", "animate"),
         default="download",
     )
     parser.add_argument("--start", type=YearMonth.parse, metavar="YYYY-MM")
@@ -441,6 +444,91 @@ def plot_statistics(
     print(f"Saved {output_path}")
 
 
+def animate_statistics(frequency: str, output_dir: Path) -> None:
+    import imageio_ffmpeg
+    import matplotlib.animation as mpl_animation
+    import matplotlib.pyplot as plt
+    import numpy as np
+    import xarray as xr
+
+    input_path = statistics_path(frequency, output_dir)
+    if not input_path.exists():
+        raise FileNotFoundError(
+            f"{input_path} does not exist; run the postprocess stage first"
+        )
+
+    output_path = (
+        output_dir / f"era5_land_evaporation_{frequency}_nh_animation.mp4"
+    )
+    if not confirm_overwrite(output_path):
+        return
+
+    with xr.open_dataset(input_path) as statistics:
+        time_name = time_coordinate_name(statistics)
+        mean = statistics["mean_evaporation"]
+        if frequency == "daily":
+            mean = mean.resample({time_name: "MS"}).mean()
+        values = mean.values
+
+    valid = np.isfinite(values)
+    values = values[valid]
+    if values.size < 2:
+        raise ValueError("at least two finite monthly values are needed to animate")
+
+    x = np.arange(values.size)
+    y_min = float(values.min())
+    y_max = float(values.max())
+    y_padding = max((y_max - y_min) * 0.12, abs(y_max) * 0.03, 0.05)
+
+    figure, axis = plt.subplots(figsize=(7.2, 7.2), dpi=150)
+    figure.patch.set_facecolor("white")
+    axis.set_facecolor("white")
+    axis.set_axis_off()
+    axis.set_position((0, 0, 1, 1))
+    axis.set_xlim(-2, values.size + 1)
+    axis.set_ylim(y_min - y_padding, y_max + y_padding)
+
+    red = "#C73546"
+    (trace,) = axis.plot([], [], color=red, linewidth=2.2, solid_capstyle="round")
+    (dot,) = axis.plot(
+        [],
+        [],
+        marker="o",
+        markersize=8.5,
+        markerfacecolor=red,
+        markeredgecolor="white",
+        markeredgewidth=1.2,
+        linestyle="none",
+    )
+
+    def update(frame: int) -> tuple[object, object]:
+        trace.set_data(x[: frame + 1], values[: frame + 1])
+        dot.set_data([x[frame]], [values[frame]])
+        return trace, dot
+
+    frames = list(range(values.size)) + [values.size - 1] * (2 * ANIMATION_FPS)
+    animation = mpl_animation.FuncAnimation(
+        figure,
+        update,
+        frames=frames,
+        interval=1000 / ANIMATION_FPS,
+        blit=True,
+    )
+
+    plt.rcParams["animation.ffmpeg_path"] = imageio_ffmpeg.get_ffmpeg_exe()
+    writer = mpl_animation.FFMpegWriter(
+        fps=ANIMATION_FPS,
+        codec="libx264",
+        bitrate=6000,
+        extra_args=["-pix_fmt", "yuv420p", "-movflags", "+faststart"],
+        metadata={"title": "The beat of Northern Hemisphere land evaporation"},
+    )
+    print(f"Rendering {len(frames)} frames to {output_path.name} ...", flush=True)
+    animation.save(output_path, writer=writer, dpi=150)
+    plt.close(figure)
+    print(f"Saved {output_path}")
+
+
 def aggregate_hourly_month(hourly_path: Path, boundary_path: Path, output_path: Path) -> None:
     try:
         import numpy as np
@@ -579,5 +667,7 @@ if args.stage == "download":
         )
 elif args.stage == "postprocess":
     postprocess_downloads(args.frequency, args.output_dir)
-else:
+elif args.stage == "plot":
     plot_statistics(args.frequency, args.output_dir, args.shade_iqr)
+else:
+    animate_statistics(args.frequency, args.output_dir)
