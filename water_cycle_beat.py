@@ -322,7 +322,19 @@ def postprocess_downloads(frequency: str, output_dir: Path) -> None:
         latitude_weights = np.cos(np.deg2rad(evaporation[latitude_name]))
         spatial_dims = (latitude_name, longitude_name)
         weighted = evaporation.weighted(latitude_weights)
-        quartiles = weighted.quantile((0.25, 0.75), dim=spatial_dims)
+
+        # Exact weighted quantiles need each spatial core dimension in one chunk.
+        quantile_evaporation = evaporation.chunk(
+            {
+                time_name: 1,
+                latitude_name: -1,
+                longitude_name: -1,
+            }
+        )
+        quartiles = quantile_evaporation.weighted(latitude_weights).quantile(
+            (0.25, 0.75),
+            dim=spatial_dims,
+        )
 
         q25 = quartiles.sel(quantile=0.25, drop=True)
         q75 = quartiles.sel(quantile=0.75, drop=True)
