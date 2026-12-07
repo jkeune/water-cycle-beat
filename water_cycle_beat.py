@@ -471,14 +471,22 @@ def animate_statistics(frequency: str, output_dir: Path) -> None:
     with xr.open_dataset(input_path) as statistics:
         time_name = time_coordinate_name(statistics)
         mean = statistics["mean_evaporation"]
+        q25 = statistics["spatial_q25"]
+        q75 = statistics["spatial_q75"]
         if frequency == "daily":
             mean = mean.resample({time_name: "MS"}).mean()
+            q25 = q25.resample({time_name: "MS"}).mean()
+            q75 = q75.resample({time_name: "MS"}).mean()
         time = mean[time_name].values
         values = mean.values
+        lower = q25.values
+        upper = q75.values
 
-    valid = np.isfinite(values)
+    valid = np.isfinite(values) & np.isfinite(lower) & np.isfinite(upper)
     time = time[valid]
     values = values[valid]
+    lower = lower[valid]
+    upper = upper[valid]
     if values.size < 2:
         raise ValueError("at least two finite monthly values are needed to animate")
 
@@ -492,18 +500,25 @@ def animate_statistics(frequency: str, output_dir: Path) -> None:
         )
     )
     animation_end = values.size - 1
+    annual_maxima = np.array(
+        [
+            year_indices[np.argmax(values[year_indices])]
+            for year in np.unique(years)
+            if (year_indices := np.flatnonzero(years == year)).size
+        ],
+        dtype=float,
+    )
 
     context_start = max(0, animation_start - ANIMATION_WINDOW_MONTHS)
-    detail_values = values[context_start:]
-    detail_y_min = float(detail_values.min())
-    detail_y_max = float(detail_values.max())
+    detail_y_min = float(lower[context_start:].min())
+    detail_y_max = float(upper[context_start:].max())
     detail_padding = max(
         (detail_y_max - detail_y_min) * 0.12,
         abs(detail_y_max) * 0.03,
         0.05,
     )
-    overview_y_min = float(values.min())
-    overview_y_max = float(values.max())
+    overview_y_min = float(lower.min())
+    overview_y_max = float(upper.max())
     overview_padding = max(
         (overview_y_max - overview_y_min) * 0.12,
         abs(overview_y_max) * 0.03,
@@ -529,12 +544,28 @@ def animate_statistics(frequency: str, output_dir: Path) -> None:
         axis.set_axis_off()
 
     red = "#C73546"
+    overview_axis.fill_between(
+        x,
+        lower,
+        upper,
+        color="#EEEEEE",
+        alpha=0.8,
+        linewidth=0,
+    )
     overview_axis.plot(
         x,
         values,
         color="#E4E4E4",
         linewidth=0.9,
         solid_capstyle="round",
+    )
+    overview_iqr = overview_axis.fill_between(
+        x[: animation_start + 1],
+        lower[: animation_start + 1],
+        upper[: animation_start + 1],
+        color=red,
+        alpha=0.09,
+        linewidth=0,
     )
     (overview_trace,) = overview_axis.plot(
         [],
@@ -558,6 +589,14 @@ def animate_statistics(frequency: str, output_dir: Path) -> None:
         overview_y_max + overview_padding,
     )
 
+    detail_iqr = detail_axis.fill_between(
+        x[: animation_start + 1],
+        lower[: animation_start + 1],
+        upper[: animation_start + 1],
+        color=red,
+        alpha=0.11,
+        linewidth=0,
+    )
     (detail_trace,) = detail_axis.plot(
         [],
         [],
@@ -591,22 +630,43 @@ def animate_statistics(frequency: str, output_dir: Path) -> None:
         detail_y_max + detail_padding,
     )
 
+    def band_vertices(
+        band_x: object,
+        band_lower: object,
+        band_upper: object,
+    ) -> object:
+        return np.concatenate(
+            (
+                np.column_stack((band_x, band_lower)),
+                np.column_stack((band_x[::-1], band_upper[::-1])),
+            )
+        )
+
     def update(frame: tuple[float, int]) -> tuple[object, ...]:
         progress, animation_frame = frame
         data_index = int(np.floor(progress))
         dot_y = float(np.interp(progress, x, values))
+        dot_lower = float(np.interp(progress, x, lower))
+        dot_upper = float(np.interp(progress, x, upper))
 
         passed_x = x[: data_index + 1]
         passed_y = values[: data_index + 1]
+        passed_lower = lower[: data_index + 1]
+        passed_upper = upper[: data_index + 1]
         if progress > data_index:
             passed_x = np.append(passed_x, progress)
             passed_y = np.append(passed_y, dot_y)
+            passed_lower = np.append(passed_lower, dot_lower)
+            passed_upper = np.append(passed_upper, dot_upper)
 
         window_start = progress - (
             ANIMATION_WINDOW_MONTHS * ANIMATION_DOT_POSITION
         )
         window_end = window_start + ANIMATION_WINDOW_MONTHS
         detail_axis.set_xlim(window_start, window_end)
+        vertices = band_vertices(passed_x, passed_lower, passed_upper)
+        overview_iqr.set_verts([vertices])
+        detail_iqr.set_verts([vertices])
         overview_trace.set_data(passed_x, passed_y)
         detail_trace.set_data(passed_x, passed_y)
         overview_dot.set_data([progress], [dot_y])
@@ -616,14 +676,25 @@ def animate_statistics(frequency: str, output_dir: Path) -> None:
         pulse = 0.5 + 0.5 * np.cos(
             2 * np.pi * DOT_PULSE_HZ * animation_frame / ANIMATION_FPS
         )
+        distance_to_annual_maximum = float(
+            np.min(np.abs(annual_maxima - progress))
+        )
+        annual_maximum_scale = 1 + 0.25 * np.exp(
+            -0.5 * (distance_to_annual_maximum / 0.6) ** 2
+        )
         overview_dot.set_alpha(0.6 + 0.4 * pulse)
+        overview_dot.set_markersize(4.5 * annual_maximum_scale)
         detail_dot.set_alpha(0.7 + 0.3 * pulse)
-        detail_dot.set_markersize(8.5 + 2.0 * pulse)
+        detail_dot.set_markersize(
+            (8.5 + 2.0 * pulse) * annual_maximum_scale
+        )
         halo.set_alpha(0.05 + 0.2 * pulse)
-        halo.set_markersize(16 + 14 * pulse)
+        halo.set_markersize((16 + 14 * pulse) * annual_maximum_scale)
         return (
+            overview_iqr,
             overview_trace,
             overview_dot,
+            detail_iqr,
             detail_trace,
             detail_dot,
             halo,
