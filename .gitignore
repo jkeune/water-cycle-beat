@@ -1,6 +1,2 @@
-# pixi environments
-.pixi/*
-!.pixi/config.toml
-
 # Downloaded ERA5-Land files
 data/

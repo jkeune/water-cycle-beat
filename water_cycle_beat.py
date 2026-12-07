@@ -1,11 +1,23 @@
 #!/usr/bin/env python3
+#
+# /// script
+# requires-python = ">=3.12,<3.14"
+# dependencies = [
+#     "cdsapi>=0.7.7,<0.8",
+#     "dask>=2026.11.0,<2027",
+#     "netCDF4>=1.7.5,<2",
+#     "numpy>=2.5.5,<3",
+#     "xarray>=2026.12.0,<2027",
+# ]
+# ///
+
 """Download ERA5-Land total evaporation as monthly or daily NetCDF data.
 
-Daily data are derived from hourly ERA5-Land accumulations. Create the
-project environment and run the downloader with:
+Daily data are derived from hourly ERA5-Land accumulations. Pixi creates
+the environment declared above when the script is run:
 
-    pixi install
-    pixi run download monthly --start 1980-01 --end 2025-12
+    pixi run --script water_cycle_beat.py -- monthly \
+        --start 1980-01 --end 2025-12
 
 The CDS API also requires an account and a configured ~/.cdsapirc file.
 """
@@ -89,8 +101,10 @@ def build_parser() -> argparse.ArgumentParser:
         ),
         epilog=(
             "Examples:\n"
-            "  pixi run download monthly --start 1980-01 --end 2025-12\n"
-            "  pixi run download daily --start 1980-01 --end 2025-12\n\n"
+            "  pixi run --script water_cycle_beat.py -- monthly "
+            "--start 1980-01 --end 2025-12\n"
+            "  pixi run --script water_cycle_beat.py -- daily "
+            "--start 1980-01 --end 2025-12\n\n"
             "Daily mode downloads hourly data temporarily and sums the 24 hourly\n"
             "accumulations ending at 01:00 through 00:00 of the following day."
         ),
