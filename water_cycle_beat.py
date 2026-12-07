@@ -5,6 +5,7 @@
 # dependencies = [
 #     "cdsapi>=0.7.7,<0.8",
 #     "dask>=2026.11.0,<2027",
+#     "matplotlib>=3.10,<4",
 #     "netCDF4>=1.7.5,<2",
 #     "numpy>=2.5.5,<3",
 #     "xarray>=2026.12.0,<2027",
@@ -104,16 +105,22 @@ def build_parser() -> argparse.ArgumentParser:
             "Examples:\n"
             "  pixi run --script water_cycle_beat.py -- monthly "
             "--start 1980-01 --end 2025-12\n"
-            "  pixi run --script water_cycle_beat.py -- daily "
-            "--start 1980-01 --end 2025-12\n\n"
+            "  pixi run --script water_cycle_beat.py -- monthly postprocess\n"
+            "  pixi run --script water_cycle_beat.py -- monthly plot\n\n"
             "Daily mode downloads hourly data temporarily and sums the 24 hourly\n"
             "accumulations ending at 01:00 through 00:00 of the following day."
         ),
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
     parser.add_argument("frequency", choices=("monthly", "daily"))
-    parser.add_argument("--start", required=True, type=YearMonth.parse, metavar="YYYY-MM")
-    parser.add_argument("--end", required=True, type=YearMonth.parse, metavar="YYYY-MM")
+    parser.add_argument(
+        "stage",
+        nargs="?",
+        choices=("download", "postprocess", "plot"),
+        default="download",
+    )
+    parser.add_argument("--start", type=YearMonth.parse, metavar="YYYY-MM")
+    parser.add_argument("--end", type=YearMonth.parse, metavar="YYYY-MM")
     parser.add_argument(
         "--area",
         type=parse_area,
@@ -126,6 +133,11 @@ def build_parser() -> argparse.ArgumentParser:
         type=Path,
         default=DATA_PATH,
         help=f"output directory (default: {DATA_PATH})",
+    )
+    parser.add_argument(
+        "--shade-iqr",
+        action="store_true",
+        help="shade the spatial interquartile range when plotting",
     )
     return parser
 
@@ -243,6 +255,180 @@ def collapse_expver(dataset: object) -> object:
     return collapsed
 
 
+def coordinate_name(dataset: object, candidates: tuple[str, ...], kind: str) -> str:
+    for name in candidates:
+        if name in dataset.coords:
+            return name
+    raise ValueError(f"downloaded data have no {kind} coordinate")
+
+
+def evaporation_variable_name(dataset: object) -> str:
+    for name in ("e", "total_evaporation"):
+        if name in dataset.data_vars:
+            return name
+    if len(dataset.data_vars) == 1:
+        return next(iter(dataset.data_vars))
+    raise ValueError(
+        "cannot identify total evaporation among variables "
+        f"{list(dataset.data_vars)}"
+    )
+
+
+def statistics_path(frequency: str, output_dir: Path) -> Path:
+    return output_dir / f"era5_land_evaporation_{frequency}_nh_statistics.nc"
+
+
+def downloaded_paths(frequency: str, output_dir: Path) -> list[Path]:
+    statistics = statistics_path(frequency, output_dir)
+    paths = sorted(output_dir.glob(f"era5_land_evaporation_{frequency}_*.nc"))
+    paths = [path for path in paths if path != statistics]
+    if not paths:
+        raise FileNotFoundError(
+            f"no downloaded {frequency} NetCDF files found in {output_dir}"
+        )
+    return paths
+
+
+def postprocess_downloads(frequency: str, output_dir: Path) -> None:
+    import numpy as np
+    import xarray as xr
+
+    output_path = statistics_path(frequency, output_dir)
+    if not confirm_overwrite(output_path):
+        return
+
+    paths = downloaded_paths(frequency, output_dir)
+    print(f"Postprocessing {len(paths)} {frequency} files ...", flush=True)
+
+    with xr.open_mfdataset(paths, combine="by_coords") as opened:
+        dataset = collapse_expver(opened)
+        time_name = time_coordinate_name(dataset)
+        latitude_name = coordinate_name(
+            dataset, ("latitude", "lat"), "latitude"
+        )
+        longitude_name = coordinate_name(
+            dataset, ("longitude", "lon"), "longitude"
+        )
+        variable_name = evaporation_variable_name(dataset)
+
+        evaporation = dataset[variable_name].where(
+            dataset[latitude_name] > 0,
+            drop=True,
+        )
+        if evaporation.sizes.get(latitude_name, 0) == 0:
+            raise ValueError("downloaded data contain no Northern Hemisphere pixels")
+
+        evaporation = -1000.0 * evaporation
+        latitude_weights = np.cos(np.deg2rad(evaporation[latitude_name]))
+        spatial_dims = (latitude_name, longitude_name)
+        weighted = evaporation.weighted(latitude_weights)
+        quartiles = weighted.quantile((0.25, 0.75), dim=spatial_dims)
+
+        q25 = quartiles.sel(quantile=0.25, drop=True)
+        q75 = quartiles.sel(quantile=0.75, drop=True)
+        statistics = xr.Dataset(
+            {
+                "mean_evaporation": weighted.mean(spatial_dims),
+                "spatial_standard_deviation": weighted.std(spatial_dims),
+                "spatial_q25": q25,
+                "spatial_q75": q75,
+                "spatial_iqr": q75 - q25,
+                "land_pixel_count": evaporation.notnull().sum(spatial_dims),
+            }
+        ).sortby(time_name)
+
+        for name in (
+            "mean_evaporation",
+            "spatial_standard_deviation",
+            "spatial_q25",
+            "spatial_q75",
+            "spatial_iqr",
+        ):
+            statistics[name].attrs["units"] = "mm day-1"
+        statistics.attrs.update(
+            {
+                "title": "Northern Hemisphere land evaporation statistics",
+                "source": "ERA5-Land",
+                "spatial_weighting": "cosine of latitude",
+                "sign_convention": (
+                    "ERA5-Land evaporation multiplied by -1000 to give "
+                    "positive evaporation in mm day-1"
+                ),
+                "spread_note": (
+                    "SD and quartiles describe spatial variability across land "
+                    "pixels, not observational or model uncertainty."
+                ),
+            }
+        )
+
+        partial_path = output_path.with_suffix(output_path.suffix + ".part")
+        statistics.to_netcdf(partial_path)
+        partial_path.replace(output_path)
+
+    print(f"Saved {output_path}")
+
+
+def plot_statistics(
+    frequency: str,
+    output_dir: Path,
+    shade_iqr: bool,
+) -> None:
+    import matplotlib.pyplot as plt
+    import xarray as xr
+
+    input_path = statistics_path(frequency, output_dir)
+    if not input_path.exists():
+        raise FileNotFoundError(
+            f"{input_path} does not exist; run the postprocess stage first"
+        )
+
+    output_path = output_dir / f"era5_land_evaporation_{frequency}_nh.png"
+    if not confirm_overwrite(output_path):
+        return
+
+    with xr.open_dataset(input_path) as statistics:
+        time_name = time_coordinate_name(statistics)
+        time = statistics[time_name].values
+        mean = statistics["mean_evaporation"].values
+
+        figure, axis = plt.subplots(figsize=(12, 6), dpi=150)
+        if shade_iqr:
+            axis.fill_between(
+                time,
+                statistics["spatial_q25"].values,
+                statistics["spatial_q75"].values,
+                color="#D1495B",
+                alpha=0.12,
+                linewidth=0,
+                label="Spatial IQR",
+            )
+        axis.plot(
+            time,
+            mean,
+            color="#C73546",
+            linewidth=1.6,
+            label="NH land mean",
+        )
+        axis.set(
+            title="The beat of Northern Hemisphere land evaporation",
+            xlabel="",
+            ylabel="Evaporation (mm day$^{-1}$)",
+        )
+        axis.set_ylim(bottom=0)
+        axis.grid(axis="y", color="#E6E6E6", linewidth=0.8)
+        axis.spines[["top", "right"]].set_visible(False)
+        axis.margins(x=0)
+        if shade_iqr:
+            axis.legend(frameon=False)
+        figure.patch.set_facecolor("white")
+        axis.set_facecolor("white")
+        figure.tight_layout()
+        figure.savefig(output_path, facecolor="white", bbox_inches="tight")
+        plt.close(figure)
+
+    print(f"Saved {output_path}")
+
+
 def aggregate_hourly_month(hourly_path: Path, boundary_path: Path, output_path: Path) -> None:
     try:
         import numpy as np
@@ -354,25 +540,32 @@ def download_daily(
 
 # start main script
 args = build_parser().parse_args()
-if args.end < args.start:
-    raise ValueError("--end must not be earlier than --start")
-
 args.output_dir.mkdir(parents=True, exist_ok=True)
-client = cdsapi.Client()
 
-if args.frequency == "monthly":
-    download_monthly(
-        client,
-        args.start,
-        args.end,
-        args.area,
-        args.output_dir,
-    )
+if args.stage == "download":
+    if args.start is None or args.end is None:
+        raise ValueError("--start and --end are required for downloading")
+    if args.end < args.start:
+        raise ValueError("--end must not be earlier than --start")
+
+    client = cdsapi.Client()
+    if args.frequency == "monthly":
+        download_monthly(
+            client,
+            args.start,
+            args.end,
+            args.area,
+            args.output_dir,
+        )
+    else:
+        download_daily(
+            client,
+            args.start,
+            args.end,
+            args.area,
+            args.output_dir,
+        )
+elif args.stage == "postprocess":
+    postprocess_downloads(args.frequency, args.output_dir)
 else:
-    download_daily(
-        client,
-        args.start,
-        args.end,
-        args.area,
-        args.output_dir,
-    )
+    plot_statistics(args.frequency, args.output_dir, args.shade_iqr)
