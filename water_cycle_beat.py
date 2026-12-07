@@ -453,6 +453,7 @@ def animate_statistics(frequency: str, output_dir: Path) -> None:
     import imageio_ffmpeg
     import matplotlib.animation as mpl_animation
     import matplotlib.pyplot as plt
+    from matplotlib.patches import Rectangle
     import numpy as np
     import xarray as xr
 
@@ -604,6 +605,16 @@ def animate_statistics(frequency: str, output_dir: Path) -> None:
         overview_y_max + overview_padding,
     )
 
+    annual_window_box = Rectangle(
+        (animation_start - 12, 0),
+        12,
+        1,
+        transform=detail_axis.get_xaxis_transform(),
+        facecolor="#F3F3F3",
+        edgecolor="none",
+        zorder=0,
+    )
+    detail_axis.add_patch(annual_window_box)
     detail_iqr = detail_axis.fill_between(
         x[: animation_start + 1],
         lower[: animation_start + 1],
@@ -644,6 +655,16 @@ def animate_statistics(frequency: str, output_dir: Path) -> None:
         detail_y_min - detail_padding,
         detail_y_max + detail_padding,
     )
+    annual_total_box = Rectangle(
+        (0.865, 0.855),
+        0.115,
+        0.125,
+        transform=detail_axis.transAxes,
+        facecolor="#F3F3F3",
+        edgecolor="none",
+        zorder=4,
+    )
+    detail_axis.add_patch(annual_total_box)
     annual_total_text = detail_axis.text(
         0.965,
         0.95,
@@ -654,6 +675,7 @@ def animate_statistics(frequency: str, output_dir: Path) -> None:
         fontweight="bold",
         horizontalalignment="right",
         verticalalignment="top",
+        zorder=5,
     )
     detail_axis.text(
         0.965,
@@ -665,6 +687,7 @@ def animate_statistics(frequency: str, output_dir: Path) -> None:
         fontsize=11,
         horizontalalignment="right",
         verticalalignment="top",
+        zorder=5,
     )
 
     def band_vertices(
@@ -702,6 +725,7 @@ def animate_statistics(frequency: str, output_dir: Path) -> None:
         )
         window_end = window_start + ANIMATION_WINDOW_MONTHS
         detail_axis.set_xlim(window_start, window_end)
+        annual_window_box.set_x(progress - 12)
         vertices = band_vertices(passed_x, passed_lower, passed_upper)
         overview_iqr.set_verts([vertices])
         detail_iqr.set_verts([vertices])
@@ -738,6 +762,7 @@ def animate_statistics(frequency: str, output_dir: Path) -> None:
             detail_dot,
             halo,
             annual_total_text,
+            annual_window_box,
         )
 
     moving_frame_count = (
