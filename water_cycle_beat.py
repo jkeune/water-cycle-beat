@@ -46,6 +46,7 @@ ANIMATION_FRAMES_PER_MONTH = 4
 ANIMATION_START_YEAR = 2019
 ANIMATION_WINDOW_MONTHS = 60
 ANIMATION_DOT_POSITION = 0.9
+ANIMATION_OUTRO_SECONDS = 4
 DOT_PULSE_HZ = 1.0
 
 
@@ -689,6 +690,57 @@ def animate_statistics(frequency: str, output_dir: Path) -> None:
         verticalalignment="top",
         zorder=5,
     )
+    question_text = detail_axis.text(
+        0.5,
+        0.68,
+        "What is changing the beat of the water cycle?",
+        transform=detail_axis.transAxes,
+        color=red,
+        fontsize=26,
+        fontweight="bold",
+        horizontalalignment="center",
+        verticalalignment="center",
+        alpha=0,
+        zorder=6,
+    )
+    share_text = detail_axis.text(
+        0.5,
+        0.54,
+        "Share your science at EGU 2027",
+        transform=detail_axis.transAxes,
+        color="#3F3F3F",
+        fontsize=19,
+        horizontalalignment="center",
+        verticalalignment="center",
+        alpha=0,
+        zorder=6,
+    )
+    session_text = detail_axis.text(
+        0.5,
+        0.46,
+        "Submit to our session HS2.4.4",
+        transform=detail_axis.transAxes,
+        color=red,
+        fontsize=20,
+        fontweight="bold",
+        horizontalalignment="center",
+        verticalalignment="center",
+        alpha=0,
+        zorder=6,
+    )
+    deadline_text = detail_axis.text(
+        0.5,
+        0.38,
+        "Abstract deadline: 12 January 2027",
+        transform=detail_axis.transAxes,
+        color="#3F3F3F",
+        fontsize=16,
+        horizontalalignment="center",
+        verticalalignment="center",
+        alpha=0,
+        zorder=6,
+    )
+    cta_texts = (question_text, share_text, session_text, deadline_text)
 
     def band_vertices(
         band_x: object,
@@ -753,6 +805,26 @@ def animate_statistics(frequency: str, output_dir: Path) -> None:
         )
         halo.set_alpha(0.05 + 0.2 * pulse)
         halo.set_markersize((16 + 14 * pulse) * annual_extremum_scale)
+
+        outro_frame = max(0, animation_frame - moving_frame_count + 1)
+        question_alpha = min(1.0, outro_frame / (0.5 * ANIMATION_FPS))
+        details_alpha = min(
+            1.0,
+            max(0.0, outro_frame - 0.75 * ANIMATION_FPS)
+            / (0.5 * ANIMATION_FPS),
+        )
+        overview_trace.set_alpha(1 - 0.75 * question_alpha)
+        detail_trace.set_alpha(1 - 0.75 * question_alpha)
+        overview_iqr.set_alpha(0.09 * (1 - 0.8 * question_alpha))
+        detail_iqr.set_alpha(0.11 * (1 - 0.8 * question_alpha))
+        annual_window_box.set_alpha(1 - question_alpha)
+        annual_total_box.set_alpha(1 - question_alpha)
+        annual_total_text.set_alpha(1 - question_alpha)
+        annual_total_unit.set_alpha(0.75 * (1 - question_alpha))
+        question_text.set_alpha(question_alpha)
+        for text in (share_text, session_text, deadline_text):
+            text.set_alpha(details_alpha)
+
         return (
             overview_iqr,
             overview_trace,
@@ -765,6 +837,7 @@ def animate_statistics(frequency: str, output_dir: Path) -> None:
             annual_window_box,
             annual_total_box,
             annual_total_unit,
+            *cta_texts,
         )
 
     moving_frame_count = (
@@ -775,7 +848,9 @@ def animate_statistics(frequency: str, output_dir: Path) -> None:
         animation_end,
         moving_frame_count,
     ).tolist()
-    progress_frames.extend([float(animation_end)] * (2 * ANIMATION_FPS))
+    progress_frames.extend(
+        [float(animation_end)] * (ANIMATION_OUTRO_SECONDS * ANIMATION_FPS)
+    )
     frames = [
         (progress, animation_frame)
         for animation_frame, progress in enumerate(progress_frames)
