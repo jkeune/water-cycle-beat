@@ -478,12 +478,14 @@ def animate_statistics(frequency: str, output_dir: Path) -> None:
             q25 = q25.resample({time_name: "MS"}).mean()
             q75 = q75.resample({time_name: "MS"}).mean()
         time = mean[time_name].values
+        days_in_month = mean[time_name].dt.days_in_month.values
         values = mean.values
         lower = q25.values
         upper = q75.values
 
     valid = np.isfinite(values) & np.isfinite(lower) & np.isfinite(upper)
     time = time[valid]
+    days_in_month = days_in_month[valid]
     values = values[valid]
     lower = lower[valid]
     upper = upper[valid]
@@ -491,6 +493,13 @@ def animate_statistics(frequency: str, output_dir: Path) -> None:
         raise ValueError("at least two finite monthly values are needed to animate")
 
     x = np.arange(values.size)
+    monthly_totals = values * days_in_month
+    rolling_annual_total = np.full(values.size, np.nan)
+    rolling_annual_total[11:] = np.convolve(
+        monthly_totals,
+        np.ones(12),
+        mode="valid",
+    )
     years = time.astype("datetime64[Y]").astype(int) + 1970
     animation_start = int(
         np.searchsorted(
@@ -635,6 +644,28 @@ def animate_statistics(frequency: str, output_dir: Path) -> None:
         detail_y_min - detail_padding,
         detail_y_max + detail_padding,
     )
+    annual_total_text = detail_axis.text(
+        0.965,
+        0.95,
+        "",
+        transform=detail_axis.transAxes,
+        color=red,
+        fontsize=28,
+        fontweight="semibold",
+        horizontalalignment="right",
+        verticalalignment="top",
+    )
+    detail_axis.text(
+        0.965,
+        0.89,
+        "mm yr$^{-1}$",
+        transform=detail_axis.transAxes,
+        color=red,
+        alpha=0.75,
+        fontsize=11,
+        horizontalalignment="right",
+        verticalalignment="top",
+    )
 
     def band_vertices(
         band_x: object,
@@ -654,6 +685,7 @@ def animate_statistics(frequency: str, output_dir: Path) -> None:
         dot_y = float(np.interp(progress, x, values))
         dot_lower = float(np.interp(progress, x, lower))
         dot_upper = float(np.interp(progress, x, upper))
+        annual_total = float(np.interp(progress, x, rolling_annual_total))
 
         passed_x = x[: data_index + 1]
         passed_y = values[: data_index + 1]
@@ -678,6 +710,7 @@ def animate_statistics(frequency: str, output_dir: Path) -> None:
         overview_dot.set_data([progress], [dot_y])
         detail_dot.set_data([progress], [dot_y])
         halo.set_data([progress], [dot_y])
+        annual_total_text.set_text(f"{annual_total:,.0f}")
 
         pulse = 0.5 + 0.5 * np.cos(
             2 * np.pi * DOT_PULSE_HZ * animation_frame / ANIMATION_FPS
@@ -704,6 +737,7 @@ def animate_statistics(frequency: str, output_dir: Path) -> None:
             detail_trace,
             detail_dot,
             halo,
+            annual_total_text,
         )
 
     moving_frame_count = (
