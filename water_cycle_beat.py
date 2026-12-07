@@ -42,6 +42,7 @@ VARIABLE = "total_evaporation"
 DATA_PATH = Path("/scratch/nejk/water-cycle-beat")
 HOURS = [f"{hour:02d}:00" for hour in range(24)]
 ANIMATION_FPS = 30
+ANIMATION_WINDOW_MONTHS = 60
 
 
 @dataclass(frozen=True, order=True)
@@ -480,12 +481,11 @@ def animate_statistics(frequency: str, output_dir: Path) -> None:
     y_max = float(values.max())
     y_padding = max((y_max - y_min) * 0.12, abs(y_max) * 0.03, 0.05)
 
-    figure, axis = plt.subplots(figsize=(7.2, 7.2), dpi=150)
+    figure, axis = plt.subplots(figsize=(12.8, 7.2), dpi=150)
     figure.patch.set_facecolor("white")
     axis.set_facecolor("white")
     axis.set_axis_off()
     axis.set_position((0, 0, 1, 1))
-    axis.set_xlim(-2, values.size + 1)
     axis.set_ylim(y_min - y_padding, y_max + y_padding)
 
     red = "#C73546"
@@ -502,6 +502,10 @@ def animate_statistics(frequency: str, output_dir: Path) -> None:
     )
 
     def update(frame: int) -> tuple[object, object]:
+        dot_position = int(ANIMATION_WINDOW_MONTHS * 0.75)
+        window_start = max(0, frame - dot_position)
+        window_end = window_start + ANIMATION_WINDOW_MONTHS
+        axis.set_xlim(window_start - 2, window_end + 1)
         trace.set_data(x[: frame + 1], values[: frame + 1])
         dot.set_data([x[frame]], [values[frame]])
         return trace, dot
@@ -512,7 +516,7 @@ def animate_statistics(frequency: str, output_dir: Path) -> None:
         update,
         frames=frames,
         interval=1000 / ANIMATION_FPS,
-        blit=True,
+        blit=False,
     )
 
     plt.rcParams["animation.ffmpeg_path"] = imageio_ffmpeg.get_ffmpeg_exe()
