@@ -43,7 +43,7 @@ DATA_PATH = Path("/scratch/nejk/water-cycle-beat")
 HOURS = [f"{hour:02d}:00" for hour in range(24)]
 ANIMATION_FPS = 24
 ANIMATION_FRAMES_PER_MONTH = 4
-ANIMATION_YEARS = 10
+ANIMATION_START_YEAR = 2019
 ANIMATION_WINDOW_MONTHS = 60
 ANIMATION_DOT_POSITION = 0.9
 DOT_PULSE_HZ = 1.0
@@ -492,22 +492,28 @@ def animate_statistics(frequency: str, output_dir: Path) -> None:
 
     x = np.arange(values.size)
     years = time.astype("datetime64[Y]").astype(int) + 1970
-    animation_start_year = int(years[-1]) - ANIMATION_YEARS
     animation_start = int(
         np.searchsorted(
             time.astype("datetime64[M]"),
-            np.datetime64(f"{animation_start_year}-01"),
+            np.datetime64(f"{ANIMATION_START_YEAR}-01"),
         )
     )
     animation_end = values.size - 1
-    annual_maxima = np.array(
-        [
-            year_indices[np.argmax(values[year_indices])]
-            for year in np.unique(years)
-            if (year_indices := np.flatnonzero(years == year)).size
-        ],
-        dtype=float,
-    )
+    if animation_start > animation_end:
+        raise ValueError(
+            f"statistics end before the animation start year {ANIMATION_START_YEAR}"
+        )
+
+    annual_extrema: list[int] = []
+    for year in np.unique(years):
+        year_indices = np.flatnonzero(years == year)
+        annual_extrema.extend(
+            (
+                int(year_indices[np.argmin(values[year_indices])]),
+                int(year_indices[np.argmax(values[year_indices])]),
+            )
+        )
+    annual_extrema_array = np.unique(annual_extrema).astype(float)
 
     context_start = max(0, animation_start - ANIMATION_WINDOW_MONTHS)
     detail_y_min = float(lower[context_start:].min())
@@ -676,20 +682,20 @@ def animate_statistics(frequency: str, output_dir: Path) -> None:
         pulse = 0.5 + 0.5 * np.cos(
             2 * np.pi * DOT_PULSE_HZ * animation_frame / ANIMATION_FPS
         )
-        distance_to_annual_maximum = float(
-            np.min(np.abs(annual_maxima - progress))
+        distance_to_annual_extremum = float(
+            np.min(np.abs(annual_extrema_array - progress))
         )
-        annual_maximum_scale = 1 + 0.25 * np.exp(
-            -0.5 * (distance_to_annual_maximum / 0.6) ** 2
+        annual_extremum_scale = 1 + 0.25 * np.exp(
+            -0.5 * (distance_to_annual_extremum / 0.6) ** 2
         )
         overview_dot.set_alpha(0.6 + 0.4 * pulse)
-        overview_dot.set_markersize(4.5 * annual_maximum_scale)
+        overview_dot.set_markersize(4.5 * annual_extremum_scale)
         detail_dot.set_alpha(0.7 + 0.3 * pulse)
         detail_dot.set_markersize(
-            (8.5 + 2.0 * pulse) * annual_maximum_scale
+            (8.5 + 2.0 * pulse) * annual_extremum_scale
         )
         halo.set_alpha(0.05 + 0.2 * pulse)
-        halo.set_markersize((16 + 14 * pulse) * annual_maximum_scale)
+        halo.set_markersize((16 + 14 * pulse) * annual_extremum_scale)
         return (
             overview_iqr,
             overview_trace,
