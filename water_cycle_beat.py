@@ -40,6 +40,7 @@ DATASET_HOURLY = "reanalysis-era5-land"
 DATASET_MONTHLY = "reanalysis-era5-land-monthly-means"
 VARIABLE = "total_evaporation"
 DATA_PATH = Path("/scratch/nejk/water-cycle-beat")
+ACCENT_COLOR = "#0582CA"
 HOURS = [f"{hour:02d}:00" for hour in range(24)]
 ANIMATION_FPS = 24
 ANIMATION_FRAMES_PER_MONTH = 4
@@ -418,7 +419,7 @@ def plot_statistics(
                 time,
                 statistics["spatial_q25"].values,
                 statistics["spatial_q75"].values,
-                color="#D1495B",
+                color=ACCENT_COLOR,
                 alpha=0.12,
                 linewidth=0,
                 label="Spatial IQR",
@@ -426,7 +427,7 @@ def plot_statistics(
         axis.plot(
             time,
             mean,
-            color="#C73546",
+            color=ACCENT_COLOR,
             linewidth=1.6,
             label="NH land mean",
         )
@@ -560,7 +561,7 @@ def animate_statistics(frequency: str, output_dir: Path) -> None:
         axis.set_facecolor("white")
         axis.set_axis_off()
 
-    red = "#C73546"
+    accent = ACCENT_COLOR
     overview_axis.fill_between(
         x,
         lower,
@@ -580,14 +581,14 @@ def animate_statistics(frequency: str, output_dir: Path) -> None:
         x[: animation_start + 1],
         lower[: animation_start + 1],
         upper[: animation_start + 1],
-        color=red,
+        color=accent,
         alpha=0.09,
         linewidth=0,
     )
     (overview_trace,) = overview_axis.plot(
         [],
         [],
-        color=red,
+        color=accent,
         linewidth=1.1,
         solid_capstyle="round",
     )
@@ -596,7 +597,7 @@ def animate_statistics(frequency: str, output_dir: Path) -> None:
         [],
         marker="o",
         markersize=4.5,
-        markerfacecolor=red,
+        markerfacecolor=accent,
         markeredgewidth=0,
         linestyle="none",
     )
@@ -620,14 +621,14 @@ def animate_statistics(frequency: str, output_dir: Path) -> None:
         x[: animation_start + 1],
         lower[: animation_start + 1],
         upper[: animation_start + 1],
-        color=red,
+        color=accent,
         alpha=0.11,
         linewidth=0,
     )
     (detail_trace,) = detail_axis.plot(
         [],
         [],
-        color=red,
+        color=accent,
         linewidth=2.4,
         solid_capstyle="round",
     )
@@ -636,7 +637,7 @@ def animate_statistics(frequency: str, output_dir: Path) -> None:
         [],
         marker="o",
         markersize=18,
-        markerfacecolor=red,
+        markerfacecolor=accent,
         markeredgewidth=0,
         linestyle="none",
         zorder=2,
@@ -646,7 +647,7 @@ def animate_statistics(frequency: str, output_dir: Path) -> None:
         [],
         marker="o",
         markersize=9,
-        markerfacecolor=red,
+        markerfacecolor=accent,
         markeredgecolor="white",
         markeredgewidth=1.2,
         linestyle="none",
@@ -672,7 +673,7 @@ def animate_statistics(frequency: str, output_dir: Path) -> None:
         0.95,
         "",
         transform=detail_axis.transAxes,
-        color=red,
+        color=accent,
         fontsize=28,
         fontweight="bold",
         horizontalalignment="right",
@@ -684,7 +685,7 @@ def animate_statistics(frequency: str, output_dir: Path) -> None:
         0.89,
         "mm yr$^{-1}$",
         transform=detail_axis.transAxes,
-        color=red,
+        color=accent,
         alpha=0.75,
         fontsize=11,
         horizontalalignment="right",
@@ -696,7 +697,7 @@ def animate_statistics(frequency: str, output_dir: Path) -> None:
         0.68,
         "What is changing the beat of the water cycle?",
         transform=detail_axis.transAxes,
-        color=red,
+        color=accent,
         fontsize=26,
         fontweight="bold",
         horizontalalignment="center",
@@ -721,7 +722,7 @@ def animate_statistics(frequency: str, output_dir: Path) -> None:
         0.46,
         "Submit to our session HS2.4.4",
         transform=detail_axis.transAxes,
-        color=red,
+        color=accent,
         fontsize=20,
         fontweight="bold",
         horizontalalignment="center",
