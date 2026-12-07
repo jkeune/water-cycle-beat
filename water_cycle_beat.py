@@ -1,0 +1,360 @@
+#!/usr/bin/env python3
+"""Download ERA5-Land total evaporation as monthly or daily NetCDF data.
+
+Daily data are derived from hourly ERA5-Land accumulations. Create the
+project environment and run the downloader with:
+
+    pixi install
+    pixi run download monthly --start 1980-01 --end 2025-12
+
+The CDS API also requires an account and a configured ~/.cdsapirc file.
+"""
+
+from __future__ import annotations
+
+import argparse
+import calendar
+from collections.abc import Iterator
+from dataclasses import dataclass
+from datetime import datetime
+from pathlib import Path
+
+import cdsapi
+
+
+DATASET_HOURLY = "reanalysis-era5-land"
+DATASET_MONTHLY = "reanalysis-era5-land-monthly-means"
+VARIABLE = "total_evaporation"
+HOURS = [f"{hour:02d}:00" for hour in range(24)]
+
+
+@dataclass(frozen=True, order=True)
+class YearMonth:
+    year: int
+    month: int
+
+    @classmethod
+    def parse(cls, value: str) -> YearMonth:
+        try:
+            parsed = datetime.strptime(value, "%Y-%m")
+        except ValueError as error:
+            raise argparse.ArgumentTypeError(
+                f"{value!r} is not a valid year-month; use YYYY-MM"
+            ) from error
+        return cls(parsed.year, parsed.month)
+
+    def next(self) -> YearMonth:
+        if self.month == 12:
+            return YearMonth(self.year + 1, 1)
+        return YearMonth(self.year, self.month + 1)
+
+    def days(self) -> list[str]:
+        count = calendar.monthrange(self.year, self.month)[1]
+        return [f"{day:02d}" for day in range(1, count + 1)]
+
+    def __str__(self) -> str:
+        return f"{self.year:04d}-{self.month:02d}"
+
+
+def iter_months(start: YearMonth, end: YearMonth) -> Iterator[YearMonth]:
+    current = start
+    while current <= end:
+        yield current
+        current = current.next()
+
+
+def parse_area(value: str) -> tuple[float, float, float, float]:
+    try:
+        north, west, south, east = (float(part) for part in value.split(","))
+    except ValueError as error:
+        raise argparse.ArgumentTypeError(
+            "area must contain four comma-separated numbers: north,west,south,east"
+        ) from error
+
+    if not (-90 <= south < north <= 90):
+        raise argparse.ArgumentTypeError(
+            "area latitudes must satisfy -90 <= south < north <= 90"
+        )
+    if not (-180 <= west < east <= 180):
+        raise argparse.ArgumentTypeError(
+            "area longitudes must satisfy -180 <= west < east <= 180"
+        )
+    return north, west, south, east
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        description=(
+            "Download ERA5-Land total evaporation at monthly or daily frequency."
+        ),
+        epilog=(
+            "Examples:\n"
+            "  pixi run download monthly --start 1980-01 --end 2025-12\n"
+            "  pixi run download daily --start 1980-01 --end 2025-12\n\n"
+            "Daily mode downloads hourly data temporarily and sums the 24 hourly\n"
+            "accumulations ending at 01:00 through 00:00 of the following day."
+        ),
+        formatter_class=argparse.RawDescriptionHelpFormatter,
+    )
+    parser.add_argument("frequency", choices=("monthly", "daily"))
+    parser.add_argument("--start", required=True, type=YearMonth.parse, metavar="YYYY-MM")
+    parser.add_argument("--end", required=True, type=YearMonth.parse, metavar="YYYY-MM")
+    parser.add_argument(
+        "--area",
+        type=parse_area,
+        default=(70.0, -180.0, 30.0, 180.0),
+        metavar="N,W,S,E",
+        help="bounding box (default: 70,-180,30,180)",
+    )
+    parser.add_argument(
+        "--output-dir",
+        type=Path,
+        default=Path("data"),
+        help="output directory (default: data)",
+    )
+    parser.add_argument(
+        "--overwrite",
+        action="store_true",
+        help="replace existing output files",
+    )
+    return parser
+
+
+def monthly_request(
+    year: int,
+    months: list[str],
+    area: tuple[float, float, float, float],
+) -> dict[str, object]:
+    return {
+        "product_type": ["monthly_averaged_reanalysis"],
+        "variable": [VARIABLE],
+        "year": [str(year)],
+        "month": months,
+        "time": ["00:00"],
+        "data_format": "netcdf",
+        "download_format": "unarchived",
+        "area": list(area),
+    }
+
+
+def hourly_month_request(
+    month: YearMonth,
+    area: tuple[float, float, float, float],
+) -> dict[str, object]:
+    return {
+        "variable": [VARIABLE],
+        "year": str(month.year),
+        "month": f"{month.month:02d}",
+        "day": month.days(),
+        "time": HOURS,
+        "data_format": "netcdf",
+        "download_format": "unarchived",
+        "area": list(area),
+    }
+
+
+def midnight_request(
+    month: YearMonth,
+    area: tuple[float, float, float, float],
+) -> dict[str, object]:
+    return {
+        "variable": [VARIABLE],
+        "year": str(month.year),
+        "month": f"{month.month:02d}",
+        "day": ["01"],
+        "time": ["00:00"],
+        "data_format": "netcdf",
+        "download_format": "unarchived",
+        "area": list(area),
+    }
+
+
+def download(client: object, dataset: str, request: dict[str, object], path: Path) -> None:
+    print(f"Downloading {path.name} ...", flush=True)
+    client.retrieve(dataset, request).download(str(path))
+
+
+def download_monthly(
+    client: object,
+    start: YearMonth,
+    end: YearMonth,
+    area: tuple[float, float, float, float],
+    output_dir: Path,
+    overwrite: bool,
+) -> None:
+    months_by_year: dict[int, list[str]] = {}
+    for month in iter_months(start, end):
+        months_by_year.setdefault(month.year, []).append(f"{month.month:02d}")
+
+    for year, months in months_by_year.items():
+        period = (
+            str(year)
+            if months == [f"{month:02d}" for month in range(1, 13)]
+            else f"{year}-{months[0]}_{year}-{months[-1]}"
+        )
+        path = output_dir / f"era5_land_evaporation_monthly_{period}.nc"
+        if path.exists() and not overwrite:
+            print(f"Skipping existing {path}")
+            continue
+        download(
+            client,
+            DATASET_MONTHLY,
+            monthly_request(year, months, area),
+            path,
+        )
+
+
+def time_coordinate_name(dataset: object) -> str:
+    for name in ("valid_time", "time"):
+        if name in dataset.coords:
+            return name
+    raise ValueError("downloaded data have neither a 'valid_time' nor 'time' coordinate")
+
+
+def collapse_expver(dataset: object) -> object:
+    if "expver" not in dataset.dims:
+        return dataset
+
+    collapsed = dataset.isel(expver=0, drop=True)
+    for index in range(1, dataset.sizes["expver"]):
+        collapsed = collapsed.combine_first(dataset.isel(expver=index, drop=True))
+    return collapsed
+
+
+def aggregate_hourly_month(hourly_path: Path, boundary_path: Path, output_path: Path) -> None:
+    try:
+        import numpy as np
+        import xarray as xr
+    except ImportError as error:
+        raise RuntimeError(
+            "daily mode requires xarray, dask, numpy, and a NetCDF backend; "
+            "install the Pixi environment with: pixi install"
+        ) from error
+
+    with xr.open_dataset(hourly_path) as probe:
+        time_name = time_coordinate_name(probe)
+
+    hourly = xr.open_dataset(hourly_path, chunks={time_name: 24})
+    boundary = xr.open_dataset(boundary_path, chunks={time_name: 1})
+    try:
+        combined = xr.concat(
+            (collapse_expver(hourly), collapse_expver(boundary)),
+            dim=time_name,
+            data_vars="minimal",
+            coords="minimal",
+            compat="override",
+        ).sortby(time_name)
+
+        timestamps = combined[time_name].values
+        if len(timestamps) < 25:
+            raise ValueError("hourly download does not contain enough timestamps")
+        differences = np.diff(timestamps).astype("timedelta64[h]")
+        if not np.all(differences == np.timedelta64(1, "h")):
+            raise ValueError("hourly download has missing or duplicate timestamps")
+
+        month_start = timestamps[0].astype("datetime64[M]")
+        next_month = month_start + np.timedelta64(1, "M")
+        month_start_hour = month_start.astype("datetime64[h]")
+        next_month_hour = next_month.astype("datetime64[h]")
+        expected_count = (
+            int((next_month_hour - month_start_hour) / np.timedelta64(1, "h")) + 1
+        )
+        if len(timestamps) != expected_count or timestamps[-1] != next_month_hour:
+            raise ValueError(
+                "hourly download does not span the complete month plus next midnight"
+            )
+
+        daily = combined.resample(
+            {time_name: "1D"},
+            closed="right",
+            label="left",
+        ).sum(keep_attrs=True, min_count=1)
+        month_start_day = month_start.astype("datetime64[D]")
+        next_month_day = next_month.astype("datetime64[D]")
+        daily = daily.sel(
+            {time_name: slice(month_start_day, next_month_day - np.timedelta64(1, "D"))}
+        )
+        daily.attrs["aggregation"] = (
+            "Sum of 24 ERA5-Land hourly accumulations in (00:00, 24:00]."
+        )
+        daily.attrs["source_dataset"] = DATASET_HOURLY
+
+        partial_path = output_path.with_suffix(output_path.suffix + ".part")
+        daily.to_netcdf(partial_path)
+        partial_path.replace(output_path)
+    finally:
+        hourly.close()
+        boundary.close()
+
+
+def download_daily(
+    client: object,
+    start: YearMonth,
+    end: YearMonth,
+    area: tuple[float, float, float, float],
+    output_dir: Path,
+    overwrite: bool,
+) -> None:
+    temporary_dir = output_dir / ".hourly"
+    temporary_dir.mkdir(parents=True, exist_ok=True)
+
+    for month in iter_months(start, end):
+        output_path = output_dir / f"era5_land_evaporation_daily_{month}.nc"
+        if output_path.exists() and not overwrite:
+            print(f"Skipping existing {output_path}")
+            continue
+
+        hourly_path = temporary_dir / f"hourly_{month}.nc"
+        boundary_path = temporary_dir / f"midnight_{month.next()}.nc"
+        if overwrite or not hourly_path.exists():
+            download(
+                client,
+                DATASET_HOURLY,
+                hourly_month_request(month, area),
+                hourly_path,
+            )
+        if overwrite or not boundary_path.exists():
+            download(
+                client,
+                DATASET_HOURLY,
+                midnight_request(month.next(), area),
+                boundary_path,
+            )
+
+        print(f"Aggregating daily totals into {output_path.name} ...", flush=True)
+        aggregate_hourly_month(hourly_path, boundary_path, output_path)
+        hourly_path.unlink()
+        boundary_path.unlink()
+
+    try:
+        temporary_dir.rmdir()
+    except OSError:
+        pass
+
+
+# start main script
+args = build_parser().parse_args()
+if args.end < args.start:
+    raise ValueError("--end must not be earlier than --start")
+
+args.output_dir.mkdir(parents=True, exist_ok=True)
+client = cdsapi.Client()
+
+if args.frequency == "monthly":
+    download_monthly(
+        client,
+        args.start,
+        args.end,
+        args.area,
+        args.output_dir,
+        args.overwrite,
+    )
+else:
+    download_daily(
+        client,
+        args.start,
+        args.end,
+        args.area,
+        args.output_dir,
+        args.overwrite,
+    )
