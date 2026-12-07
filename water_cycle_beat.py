@@ -651,7 +651,7 @@ def animate_statistics(frequency: str, output_dir: Path) -> None:
         transform=detail_axis.transAxes,
         color=red,
         fontsize=28,
-        fontweight="semibold",
+        fontweight="bold",
         horizontalalignment="right",
         verticalalignment="top",
     )
