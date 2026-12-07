@@ -42,7 +42,10 @@ VARIABLE = "total_evaporation"
 DATA_PATH = Path("/scratch/nejk/water-cycle-beat")
 HOURS = [f"{hour:02d}:00" for hour in range(24)]
 ANIMATION_FPS = 24
+ANIMATION_FRAMES_PER_MONTH = 4
+ANIMATION_YEARS = 10
 ANIMATION_WINDOW_MONTHS = 60
+ANIMATION_DOT_POSITION = 0.9
 DOT_PULSE_HZ = 1.0
 
 
@@ -470,60 +473,174 @@ def animate_statistics(frequency: str, output_dir: Path) -> None:
         mean = statistics["mean_evaporation"]
         if frequency == "daily":
             mean = mean.resample({time_name: "MS"}).mean()
+        time = mean[time_name].values
         values = mean.values
 
     valid = np.isfinite(values)
+    time = time[valid]
     values = values[valid]
     if values.size < 2:
         raise ValueError("at least two finite monthly values are needed to animate")
 
     x = np.arange(values.size)
-    y_min = float(values.min())
-    y_max = float(values.max())
-    y_padding = max((y_max - y_min) * 0.12, abs(y_max) * 0.03, 0.05)
+    years = time.astype("datetime64[Y]").astype(int) + 1970
+    animation_start_year = int(years[-1]) - ANIMATION_YEARS
+    animation_start = int(
+        np.searchsorted(
+            time.astype("datetime64[M]"),
+            np.datetime64(f"{animation_start_year}-01"),
+        )
+    )
+    animation_end = values.size - 1
 
-    figure, axis = plt.subplots(figsize=(12.8, 7.2), dpi=150)
+    context_start = max(0, animation_start - ANIMATION_WINDOW_MONTHS)
+    detail_values = values[context_start:]
+    detail_y_min = float(detail_values.min())
+    detail_y_max = float(detail_values.max())
+    detail_padding = max(
+        (detail_y_max - detail_y_min) * 0.12,
+        abs(detail_y_max) * 0.03,
+        0.05,
+    )
+    overview_y_min = float(values.min())
+    overview_y_max = float(values.max())
+    overview_padding = max(
+        (overview_y_max - overview_y_min) * 0.12,
+        abs(overview_y_max) * 0.03,
+        0.05,
+    )
+
+    figure = plt.figure(figsize=(12.8, 7.2), dpi=150)
     figure.patch.set_facecolor("white")
-    axis.set_facecolor("white")
-    axis.set_axis_off()
-    axis.set_position((0, 0, 1, 1))
-    axis.set_ylim(y_min - y_padding, y_max + y_padding)
+    grid = figure.add_gridspec(
+        2,
+        1,
+        height_ratios=(1, 9),
+        hspace=0.08,
+        left=0.03,
+        right=0.97,
+        top=0.96,
+        bottom=0.04,
+    )
+    overview_axis = figure.add_subplot(grid[0])
+    detail_axis = figure.add_subplot(grid[1])
+    for axis in (overview_axis, detail_axis):
+        axis.set_facecolor("white")
+        axis.set_axis_off()
 
     red = "#C73546"
-    (trace,) = axis.plot([], [], color=red, linewidth=2.2, solid_capstyle="round")
-    (dot,) = axis.plot(
+    overview_axis.plot(
+        x,
+        values,
+        color="#E4E4E4",
+        linewidth=0.9,
+        solid_capstyle="round",
+    )
+    (overview_trace,) = overview_axis.plot(
+        [],
+        [],
+        color=red,
+        linewidth=1.1,
+        solid_capstyle="round",
+    )
+    (overview_dot,) = overview_axis.plot(
         [],
         [],
         marker="o",
-        markersize=8.5,
+        markersize=4.5,
+        markerfacecolor=red,
+        markeredgewidth=0,
+        linestyle="none",
+    )
+    overview_axis.set_xlim(-2, values.size + 1)
+    overview_axis.set_ylim(
+        overview_y_min - overview_padding,
+        overview_y_max + overview_padding,
+    )
+
+    (detail_trace,) = detail_axis.plot(
+        [],
+        [],
+        color=red,
+        linewidth=2.4,
+        solid_capstyle="round",
+    )
+    (halo,) = detail_axis.plot(
+        [],
+        [],
+        marker="o",
+        markersize=18,
+        markerfacecolor=red,
+        markeredgewidth=0,
+        linestyle="none",
+        zorder=2,
+    )
+    (detail_dot,) = detail_axis.plot(
+        [],
+        [],
+        marker="o",
+        markersize=9,
         markerfacecolor=red,
         markeredgecolor="white",
         markeredgewidth=1.2,
         linestyle="none",
+        zorder=3,
+    )
+    detail_axis.set_ylim(
+        detail_y_min - detail_padding,
+        detail_y_max + detail_padding,
     )
 
-    def update(frame: tuple[int, int]) -> tuple[object, object]:
-        data_index, animation_frame = frame
-        dot_position = int(ANIMATION_WINDOW_MONTHS * 0.75)
-        window_start = max(0, data_index - dot_position)
+    def update(frame: tuple[float, int]) -> tuple[object, ...]:
+        progress, animation_frame = frame
+        data_index = int(np.floor(progress))
+        dot_y = float(np.interp(progress, x, values))
+
+        passed_x = x[: data_index + 1]
+        passed_y = values[: data_index + 1]
+        if progress > data_index:
+            passed_x = np.append(passed_x, progress)
+            passed_y = np.append(passed_y, dot_y)
+
+        window_start = progress - (
+            ANIMATION_WINDOW_MONTHS * ANIMATION_DOT_POSITION
+        )
         window_end = window_start + ANIMATION_WINDOW_MONTHS
-        axis.set_xlim(window_start - 2, window_end + 1)
-        trace.set_data(x[: data_index + 1], values[: data_index + 1])
-        dot.set_data([x[data_index]], [values[data_index]])
+        detail_axis.set_xlim(window_start, window_end)
+        overview_trace.set_data(passed_x, passed_y)
+        detail_trace.set_data(passed_x, passed_y)
+        overview_dot.set_data([progress], [dot_y])
+        detail_dot.set_data([progress], [dot_y])
+        halo.set_data([progress], [dot_y])
 
         pulse = 0.5 + 0.5 * np.cos(
             2 * np.pi * DOT_PULSE_HZ * animation_frame / ANIMATION_FPS
         )
-        dot.set_alpha(0.35 + 0.65 * pulse)
-        dot.set_markersize(7.5 + 3.5 * pulse)
-        return trace, dot
+        overview_dot.set_alpha(0.6 + 0.4 * pulse)
+        detail_dot.set_alpha(0.7 + 0.3 * pulse)
+        detail_dot.set_markersize(8.5 + 2.0 * pulse)
+        halo.set_alpha(0.05 + 0.2 * pulse)
+        halo.set_markersize(16 + 14 * pulse)
+        return (
+            overview_trace,
+            overview_dot,
+            detail_trace,
+            detail_dot,
+            halo,
+        )
 
-    data_frames = list(range(values.size)) + [values.size - 1] * (
-        2 * ANIMATION_FPS
+    moving_frame_count = (
+        (animation_end - animation_start) * ANIMATION_FRAMES_PER_MONTH + 1
     )
+    progress_frames = np.linspace(
+        animation_start,
+        animation_end,
+        moving_frame_count,
+    ).tolist()
+    progress_frames.extend([float(animation_end)] * (2 * ANIMATION_FPS))
     frames = [
-        (data_index, animation_frame)
-        for animation_frame, data_index in enumerate(data_frames)
+        (progress, animation_frame)
+        for animation_frame, progress in enumerate(progress_frames)
     ]
     animation = mpl_animation.FuncAnimation(
         figure,
