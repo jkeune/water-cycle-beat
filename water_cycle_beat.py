@@ -41,8 +41,9 @@ DATASET_MONTHLY = "reanalysis-era5-land-monthly-means"
 VARIABLE = "total_evaporation"
 DATA_PATH = Path("/scratch/nejk/water-cycle-beat")
 HOURS = [f"{hour:02d}:00" for hour in range(24)]
-ANIMATION_FPS = 30
+ANIMATION_FPS = 24
 ANIMATION_WINDOW_MONTHS = 60
+DOT_PULSE_HZ = 1.0
 
 
 @dataclass(frozen=True, order=True)
@@ -501,16 +502,29 @@ def animate_statistics(frequency: str, output_dir: Path) -> None:
         linestyle="none",
     )
 
-    def update(frame: int) -> tuple[object, object]:
+    def update(frame: tuple[int, int]) -> tuple[object, object]:
+        data_index, animation_frame = frame
         dot_position = int(ANIMATION_WINDOW_MONTHS * 0.75)
-        window_start = max(0, frame - dot_position)
+        window_start = max(0, data_index - dot_position)
         window_end = window_start + ANIMATION_WINDOW_MONTHS
         axis.set_xlim(window_start - 2, window_end + 1)
-        trace.set_data(x[: frame + 1], values[: frame + 1])
-        dot.set_data([x[frame]], [values[frame]])
+        trace.set_data(x[: data_index + 1], values[: data_index + 1])
+        dot.set_data([x[data_index]], [values[data_index]])
+
+        pulse = 0.5 + 0.5 * np.cos(
+            2 * np.pi * DOT_PULSE_HZ * animation_frame / ANIMATION_FPS
+        )
+        dot.set_alpha(0.35 + 0.65 * pulse)
+        dot.set_markersize(7.5 + 3.5 * pulse)
         return trace, dot
 
-    frames = list(range(values.size)) + [values.size - 1] * (2 * ANIMATION_FPS)
+    data_frames = list(range(values.size)) + [values.size - 1] * (
+        2 * ANIMATION_FPS
+    )
+    frames = [
+        (data_index, animation_frame)
+        for animation_frame, data_index in enumerate(data_frames)
+    ]
     animation = mpl_animation.FuncAnimation(
         figure,
         update,
