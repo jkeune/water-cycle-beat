@@ -656,36 +656,36 @@ def animate_statistics(frequency: str, output_dir: Path) -> None:
         detail_y_max + detail_padding,
     )
     annual_total_box = Rectangle(
-        (animation_start - 11, 0.855),
-        10,
+        (0.905, 0.855),
+        0.075,
         0.125,
-        transform=detail_axis.get_xaxis_transform(),
+        transform=detail_axis.transAxes,
         facecolor="#F3F3F3",
         edgecolor="none",
         zorder=4,
     )
     detail_axis.add_patch(annual_total_box)
     annual_total_text = detail_axis.text(
-        animation_start - 6,
+        0.965,
         0.95,
         "",
-        transform=detail_axis.get_xaxis_transform(),
+        transform=detail_axis.transAxes,
         color=red,
         fontsize=28,
         fontweight="bold",
-        horizontalalignment="center",
+        horizontalalignment="right",
         verticalalignment="top",
         zorder=5,
     )
     annual_total_unit = detail_axis.text(
-        animation_start - 6,
+        0.965,
         0.89,
         "mm yr$^{-1}$",
-        transform=detail_axis.get_xaxis_transform(),
+        transform=detail_axis.transAxes,
         color=red,
         alpha=0.75,
         fontsize=11,
-        horizontalalignment="center",
+        horizontalalignment="right",
         verticalalignment="top",
         zorder=5,
     )
@@ -726,9 +726,6 @@ def animate_statistics(frequency: str, output_dir: Path) -> None:
         window_end = window_start + ANIMATION_WINDOW_MONTHS
         detail_axis.set_xlim(window_start, window_end)
         annual_window_box.set_x(progress - 12)
-        annual_total_box.set_x(progress - 11)
-        annual_total_text.set_x(progress - 6)
-        annual_total_unit.set_x(progress - 6)
         vertices = band_vertices(passed_x, passed_lower, passed_upper)
         overview_iqr.set_verts([vertices])
         detail_iqr.set_verts([vertices])
