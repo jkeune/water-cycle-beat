@@ -37,6 +37,7 @@ import cdsapi
 DATASET_HOURLY = "reanalysis-era5-land"
 DATASET_MONTHLY = "reanalysis-era5-land-monthly-means"
 VARIABLE = "total_evaporation"
+DATA_PATH = Path("/scratch/nejk/water-cycle-beat")
 HOURS = [f"{hour:02d}:00" for hour in range(24)]
 
 
@@ -123,13 +124,8 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--output-dir",
         type=Path,
-        default=Path("data"),
-        help="output directory (default: data)",
-    )
-    parser.add_argument(
-        "--overwrite",
-        action="store_true",
-        help="replace existing output files",
+        default=DATA_PATH,
+        help=f"output directory (default: {DATA_PATH})",
     )
     return parser
 
@@ -188,13 +184,26 @@ def download(client: object, dataset: str, request: dict[str, object], path: Pat
     client.retrieve(dataset, request).download(str(path))
 
 
+def confirm_overwrite(path: Path) -> bool:
+    if not path.exists():
+        return True
+
+    while True:
+        answer = input(f"{path} already exists. Overwrite it? [y/N] ").strip().lower()
+        if answer in {"y", "yes"}:
+            return True
+        if answer in {"", "n", "no"}:
+            print(f"Skipping {path}")
+            return False
+        print("Please answer yes or no.")
+
+
 def download_monthly(
     client: object,
     start: YearMonth,
     end: YearMonth,
     area: tuple[float, float, float, float],
     output_dir: Path,
-    overwrite: bool,
 ) -> None:
     months_by_year: dict[int, list[str]] = {}
     for month in iter_months(start, end):
@@ -207,8 +216,7 @@ def download_monthly(
             else f"{year}-{months[0]}_{year}-{months[-1]}"
         )
         path = output_dir / f"era5_land_evaporation_monthly_{period}.nc"
-        if path.exists() and not overwrite:
-            print(f"Skipping existing {path}")
+        if not confirm_overwrite(path):
             continue
         download(
             client,
@@ -307,27 +315,25 @@ def download_daily(
     end: YearMonth,
     area: tuple[float, float, float, float],
     output_dir: Path,
-    overwrite: bool,
 ) -> None:
     temporary_dir = output_dir / ".hourly"
     temporary_dir.mkdir(parents=True, exist_ok=True)
 
     for month in iter_months(start, end):
         output_path = output_dir / f"era5_land_evaporation_daily_{month}.nc"
-        if output_path.exists() and not overwrite:
-            print(f"Skipping existing {output_path}")
+        if not confirm_overwrite(output_path):
             continue
 
         hourly_path = temporary_dir / f"hourly_{month}.nc"
         boundary_path = temporary_dir / f"midnight_{month.next()}.nc"
-        if overwrite or not hourly_path.exists():
+        if not hourly_path.exists():
             download(
                 client,
                 DATASET_HOURLY,
                 hourly_month_request(month, area),
                 hourly_path,
             )
-        if overwrite or not boundary_path.exists():
+        if not boundary_path.exists():
             download(
                 client,
                 DATASET_HOURLY,
@@ -361,7 +367,6 @@ if args.frequency == "monthly":
         args.end,
         args.area,
         args.output_dir,
-        args.overwrite,
     )
 else:
     download_daily(
@@ -370,5 +375,4 @@ else:
         args.end,
         args.area,
         args.output_dir,
-        args.overwrite,
     )
