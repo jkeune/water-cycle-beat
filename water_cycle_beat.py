@@ -43,7 +43,7 @@ DATA_PATH = Path("/scratch/nejk/water-cycle-beat")
 HOURS = [f"{hour:02d}:00" for hour in range(24)]
 ANIMATION_FPS = 24
 ANIMATION_FRAMES_PER_MONTH = 4
-ANIMATION_START_YEAR = 2019
+ANIMATION_START_YEAR = 2020
 ANIMATION_WINDOW_MONTHS = 60
 ANIMATION_DOT_POSITION = 0.9
 ANIMATION_OUTRO_SECONDS = 4
@@ -454,7 +454,7 @@ def animate_statistics(frequency: str, output_dir: Path) -> None:
     import imageio_ffmpeg
     import matplotlib.animation as mpl_animation
     import matplotlib.pyplot as plt
-    from matplotlib.patches import Rectangle
+    from matplotlib.patches import FancyBboxPatch, Rectangle
     import numpy as np
     import xarray as xr
 
@@ -656,10 +656,11 @@ def animate_statistics(frequency: str, output_dir: Path) -> None:
         detail_y_min - detail_padding,
         detail_y_max + detail_padding,
     )
-    annual_total_box = Rectangle(
-        (0.905, 0.855),
-        0.075,
-        0.125,
+    annual_total_box = FancyBboxPatch(
+        (0.902, 0.845),
+        0.09,
+        0.14,
+        boxstyle="round,pad=0.004,rounding_size=0.008",
         transform=detail_axis.transAxes,
         facecolor="#F3F3F3",
         edgecolor="none",
